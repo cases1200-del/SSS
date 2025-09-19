@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Forms & Sheets Directory (Password Protected Admin)</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:20px;background:#f6f8fa;color:#111}
+    .container{max-width:900px;margin:0 auto}
+    header{display:flex;align-items:center;gap:12px}
+    h1{font-size:20px;margin:0}
+    #controls{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    input[type="text"], input[type="url"], select, button {padding:8px 10px;border:1px solid #cfcfcf;border-radius:6px;font-size:14px}
+    button{cursor:pointer;background:#1976d2;color:white;border:none}
+    .list{margin-top:16px;background:#fff;border-radius:8px;padding:8px;box-shadow:0 1px 4px rgba(0,0,0,0.06)}
+    .row{display:flex;align-items:center;justify-content:space-between;padding:10px;border-bottom:1px solid #f0f0f0}
+    .row:last-child{border-bottom:none}
+    .meta{display:flex;gap:12px;align-items:center}
+    .title{font-weight:600}
+    .type{font-size:13px;color:#666}
+    .admin-controls{display:flex;gap:6px}
+    .small{padding:6px 8px;font-size:13px;border-radius:6px}
+    #adminPanel{margin-top:12px;padding:12px;border-radius:8px;background:#e9f1ff;display:none}
+    .note{font-size:13px;color:#555;margin-top:8px}
+    .hidden{display:none}
+    a.open-link{background:#28a745;color:#fff;padding:6px 10px;border-radius:6px;text-decoration:none}
+    .danger{background:#d9534f}
+    .muted{color:#666;font-size:13px}
+    textarea{width:100%;height:90px;padding:8px;border-radius:6px;border:1px solid #ddd}
+    .flex{display:flex;gap:8px;align-items:center}
+    .center{text-align:center}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Forms & Sheets Directory</h1>
+      <div style="margin-left:auto" class="muted">Viewer-only by default</div>
+    </header>
+
+    <div id="controls" >
+      <button id="btnAdminLogin" class="small">Admin Login</button>
+      <button id="btnAdminLogout" class="small hidden">Admin Logout</button>
+      <button id="btnExport" class="small">Export JSON</button>
+      <label class="muted" style="margin-left:auto;font-size:13px">Tip: Admin login से Add/Edit/Delete दिखेगा</label>
+    </div>
+
+    <div id="adminPanel" aria-hidden="true">
+      <h3>Admin Panel (Password protected)</h3>
+
+      <div style="margin-top:8px">
+        <label class="muted">Publish Google Sheet CSV URL (optional — viewers will see sheet items)</label>
+        <div class="flex" style="margin-top:6px">
+          <input id="sheetUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/e/..../pub?output=csv" style="flex:1" />
+          <button id="btnSaveSheet" class="small">Save URL</button>
+        </div>
+      </div>
+
+      <hr style="margin:12px 0">
+
+      <h4>नई लिंक जोड़ें</h4>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <input id="inpTitle" type="text" placeholder="Title" style="flex:2" />
+        <input id="inpUrl" type="url" placeholder="URL (https://...)" style="flex:3" />
+        <select id="inpType">
+          <option>Form</option>
+          <option>Sheet</option>
+          <option>Other</option>
+        </select>
+        <button id="btnAdd" class="small">Add</button>
+      </div>
+
+      <div style="margin-top:10px">
+        <label class="muted">Backup / Restore (JSON)</label>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button id="btnDownloadBackup" class="small">Download Backup</button>
+          <input id="fileRestore" type="file" accept=".json" />
+        </div>
+      </div>
+
+      <div class="note">
+        <strong>Note:</strong> Admin password को आप नीचे `ADMIN_PASSWORD` में बदल सकते हैं। यह client-side protection है — casual users से editing रोकता है।
+      </div>
+    </div>
+
+    <div id="listWrapper" class="list" aria-live="polite">
+      <div id="emptyMsg" class="center muted">कोई लिंक नहीं मिला — Admin login करके जोड़ें या Google Sheet URL सेट करें।</div>
+      <div id="list"></div>
+    </div>
+  </div>
+
+<script>
+/* ======= Configuration ======= */
+/* यहाँ अपना admin पासवर्ड सेट करें */
+const ADMIN_PASSWORD = "1234";
+
+/* localStorage keys */
+const STORAGE_KEYS = {
+  localLinks: "forms_dir_links_v1",   // admin-added links stored locally
+  sheetUrl: "forms_dir_sheeturl_v1",  // optional published sheet csv url
+  adminFlag: "forms_dir_adminflag_v1" // remember admin login (optional)
+};
+
+/* ======= Utilities ======= */
+function qs(selector){ return document.querySelector(selector); }
+function qsa(selector){ return Array.from(document.querySelectorAll(selector)); }
+function saveLocalLinks(arr){ localStorage.setItem(STORAGE_KEYS.localLinks, JSON.stringify(arr||[])); }
+function loadLocalLinks(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEYS.localLinks)) || []; }catch(e){ return []; } }
+function saveSheetUrl(url){ localStorage.setItem(STORAGE_KEYS.sheetUrl, url||""); }
+function loadSheetUrl(){ return localStorage.getItem(STORAGE_KEYS.sheetUrl) || ""; }
+function setAdminState(val){
+  if(val){
+    qs("#adminPanel").style.display="block";
+    qs("#btnAdminLogin").classList.add("hidden");
+    qs("#btnAdminLogout").classList.remove("hidden");
+    localStorage.setItem(STORAGE_KEYS.adminFlag, "1");
+  } else {
+    qs("#adminPanel").style.display="none";
+    qs("#btnAdminLogin").classList.remove("hidden");
+    qs("#btnAdminLogout").classList.add("hidden");
+    localStorage.removeItem(STORAGE_KEYS.adminFlag);
+  }
+}
+
+/* ======= State ======= */
+let localLinks = loadLocalLinks(); // admin-only editable links
+let sheetItems = []; // items fetched from published sheet (read-only)
+
+/* ======= Render ======= */
+function renderList(){
+  const listEl = qs("#list");
+  listEl.innerHTML = "";
+
+  // merge: sheetItems first, then localLinks (localLinks may be admin-created)
+  const combined = [].concat(sheetItems || [], localLinks || []);
+
+  if(!combined.length){
+    qs("#emptyMsg").style.display = "block";
+    return;
+  } else {
+    qs("#emptyMsg").style.display = "none";
+  }
+
+  combined.forEach((it, idx)=>{
+    const row = document.createElement("div");
+    row.className = "row";
+    const left = document.createElement("div");
+    left.className = "meta";
+    const titleEl = document.createElement("div");
+    titleEl.innerHTML = `<div class="title">${escapeHtml(it.title||"(No title)")}</div><div class="muted">${escapeHtml(it.note||"")}</div>`;
+    const typeEl = document.createElement("div");
+    typeEl.className = "type";
+    typeEl.textContent = it.type || "";
+    left.appendChild(titleEl);
+    left.appendChild(typeEl);
+
+    const right = document.createElement("div");
+    right.style.display="flex";
+    right.style.gap="8px";
+    // Open button (always visible)
+    const a = document.createElement("a");
+    a.href = it.url || "#";
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.className = "open-link";
+    a.textContent = "Open";
+    right.appendChild(a);
+
+    // if admin logged in and this item is from localLinks (editable), show edit/delete
+    const isAdmin = !!localStorage.getItem(STORAGE_KEYS.adminFlag);
+    const isLocal = (sheetItems.indexOf(it) === -1); // naive: if not present in sheetItems treat as local
+    if(isAdmin && isLocal){
+      const editBtn = document.createElement("button");
+      editBtn.className = "small";
+      editBtn.textContent = "Edit";
+      editBtn.onclick = ()=> editLocal(idx - sheetItems.length); // pass local index
+      const delBtn = document.createElement("button");
+      delBtn.className = "small danger";
+      delBtn.textContent = "Delete";
+      delBtn.onclick = ()=> deleteLocal(idx - sheetItems.length);
+      right.appendChild(editBtn);
+      right.appendChild(delBtn);
+    }
+
+    row.appendChild(left);
+    row.appendChild(right);
+    listEl.appendChild(row);
+  });
+}
+
+/* ======= Escape helper ======= */
+function escapeHtml(str){
+  if(!str) return "";
+  return String(str).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]); });
+}
+
+/* ======= Admin functions: add/edit/delete local links ======= */
+function addLocal(){
+  const title = qs("#inpTitle").value.trim();
+  const url = qs("#inpUrl").value.trim();
+  const type = qs("#inpType").value.trim();
+  if(!title || !url){
+    alert("कृपया Title और URL दोनों भरें।");
+    return;
+  }
+  localLinks.push({title,url,type,note:""});
+  saveLocalLinks(localLinks);
+  qs("#inpTitle").value = ""; qs("#inpUrl").value = "";
+  renderList();
+}
+
+function editLocal(localIndex){
+  // localIndex is index within localLinks
+  if(localIndex<0 || localIndex>=localLinks.length) return;
+  const cur = localLinks[localIndex];
+  const newTitle = prompt("नया Title:", cur.title) || cur.title;
+  const newUrl = prompt("नया URL:", cur.url) || cur.url;
+  const newType = prompt("Type (Form/Sheet/Other):", cur.type) || cur.type;
+  localLinks[localIndex] = {title:newTitle, url:newUrl, type:newType, note:cur.note||""};
+  saveLocalLinks(localLinks);
+  renderList();
+}
+
+function deleteLocal(localIndex){
+  if(!confirm("क्या आप वाकई इस लिंक को हटाना चाहते हैं?")) return;
+  localLinks.splice(localIndex,1);
+  saveLocalLinks(localLinks);
+  renderList();
+}
+
+/* ======= Sheet fetching: simple CSV parse (assumes simple CSV) ======= */
+async function fetchSheet(){
+  const url = loadSheetUrl();
+  sheetItems = [];
+  if(!url) {
+    renderList();
+    return;
+  }
+  try{
+    const resp = await fetch(url, {cache: "no-store"});
+    if(!resp.ok) throw new Error("Fetch failed: " + resp.status);
+    const txt = await resp.text();
+    // split into rows and parse CSV naively
+    const lines = txt.split(/\r?\n/).map(r => r.trim()).filter(Boolean);
+    if(lines.length <= 0){ sheetItems = []; renderList(); return; }
+    // header detect
+    const hdr = lines[0].split(",").map(h=>h.trim().toLowerCase());
+    const idxTitle = hdr.findIndex(h => ["title","name"].includes(h)) !== -1 ? hdr.findIndex(h => ["title","name"].includes(h)) : 0;
+    const idxUrl = hdr.findIndex(h => h.includes("url")) !== -1 ? hdr.findIndex(h => h.includes("url")) : 1;
+    const idxType = hdr.findIndex(h => h.includes("type")) !== -1 ? hdr.findIndex(h => h.includes("type")) : 2;
+
+    // process rows
+    for(let i=1;i<lines.length;i++){
+      // naive split — doesn't support quoted commas; keeps simple CSV use-case
+      const cols = lines[i].split(",").map(c=>c.trim());
+      const title = cols[idxTitle] || "";
+      const url = cols[idxUrl] || "";
+      const type = cols[idxType] || "";
+      if(title && url) sheetItems.push({title, url, type, note:""});
+    }
+  } catch(e){
+    console.error("Sheet fetch error:", e);
+    // keep sheetItems empty on error
+  }
+  renderList();
+}
+
+/* ======= Export/Import backup (local links only) ======= */
+function downloadBackup(){
+  const blob = new Blob([JSON.stringify(localLinks, null, 2)], {type: "application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "forms-directory-local-backup.json";
+  a.click();
+}
+function restoreBackupFile(file){
+  const reader = new FileReader();
+  reader.onload = e => {
+    try{
+      const parsed = JSON.parse(e.target.result);
+      if(Array.isArray(parsed)){
+        localLinks = parsed;
+        saveLocalLinks(localLinks);
+        renderList();
+        alert("Restore complete.");
+      } else alert("Invalid backup file.");
+    } catch(err){ alert("Invalid JSON."); }
+  };
+  reader.readAsText(file);
+}
+
+/* ======= Setup event listeners ======= */
+qs("#btnAdminLogin").addEventListener("click", ()=>{
+  const pass = prompt("Enter admin password:");
+  if(pass === ADMIN_PASSWORD){
+    setAdminState(true);
+    qs("#sheetUrl").value = loadSheetUrl();
+    renderList();
+    alert("Admin login successful.");
+  } else {
+    alert("Password incorrect or cancelled.");
+  }
+});
+qs("#btnAdminLogout").addEventListener("click", ()=>{
+  setAdminState(false);
+  renderList();
+});
+qs("#btnAdd").addEventListener("click", addLocal);
+qs("#btnSaveSheet").addEventListener("click", ()=>{
+  const url = qs("#sheetUrl").value.trim();
+  saveSheetUrl(url);
+  // refetch
+  fetchSheet();
+  alert("Sheet URL saved.");
+});
+qs("#btnDownloadBackup").addEventListener("click", downloadBackup);
+qs("#fileRestore").addEventListener("change", (ev)=>{
+  const f = ev.target.files[0];
+  if(f) restoreBackupFile(f);
+});
+qs("#btnExport").addEventListener("click", ()=> {
+  // Export combined view (sheet + local) as JSON for convenience (viewer can download)
+  const combined = [].concat(sheetItems || [], localLinks || []);
+  const blob = new Blob([JSON.stringify(combined, null, 2)], {type: "application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "forms-directory-all.json";
+  a.click();
+});
+
+/* ======= Initialize ======= */
+(function init(){
+  // load admin remembered?
+  if(localStorage.getItem(STORAGE_KEYS.adminFlag) === "1"){
+    setAdminState(true);
+    qs("#sheetUrl").value = loadSheetUrl();
+  } else {
+    setAdminState(false);
+  }
+  localLinks = loadLocalLinks();
+  // fetch sheet if present
+  fetchSheet();
+})();
+</script>
+</body>
+</html>
